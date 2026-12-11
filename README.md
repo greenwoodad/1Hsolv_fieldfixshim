@@ -7,7 +7,7 @@ field according to the 1H signal of the solvent. It reads the solvent from the c
 datafile and according to the settings for that particular solvent, it identifies a 
 key multiplet (usually the tallest or most upfield tall multiplet) for shimming and 
 "referencing" the field. This can be set as the shim routine in the ICON-NMR 
-configuration for protonated solvents, with the lock program set to 'LOCK-OFF'. 
+configuration for protiated solvents, with the lock program set to 'LOCK-OFF'. 
 
 ## Prerequisites
 
@@ -102,12 +102,12 @@ If desired, additional solvents can be added by editing lines 42-48 of the macro
 ## Usage
 
 Running manually in Topspin, insert your sample, turn the lock-sweep off, specify 
-the (protonated) solvent, and tune/match. You can then run 1Hsolv_fieldfixshim in
+the (protiated) solvent, and tune/match. You can then run 1Hsolv_fieldfixshim in
 the command line and the macro will set the field and shim. There will be a 1H 
 spectrum in expno 90X where X is the expno you were in when you ran the program.
 
 In ICON-NMR, you can edit the solvent-specific locking and shimming programs in
-the configuration. Set the lock program for each of your protonated solvents to
+the configuration. Set the lock program for each of your protiated solvents to
 'LOCK-OFF' and the shim program to '1Hsolv_fieldfixshim.'
 
 
