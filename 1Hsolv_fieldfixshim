@@ -1,56 +1,102 @@
 /******* -*-C++-*- **********************************************/
-/*  au_1H_fieldfix_shim      10.20.2023                         */
-/*  Calibrate fieldbyHz parameter before using									*/
+/*  au_1Hsolv_fieldfixshim      10.20.2023                      */
+/*  Calibrate fieldbyHz parameter before using                  */
 /****************************************************************/
 /*  Short Description :                                         */
 /*  AU program for adjusting the field and shimming samples     */
-/*  in protiated solvents, for use in automation.              */
+/*  in protiated solvents, for use in automation.               */
 /****************************************************************/
 /*  Keywords :                                                  */
-/*  protiated solvents, shimming, field                        */
+/*  protiated solvents, shimming, field                         */
 /****************************************************************/
 /****************************************************************/
 /*  Name    Date    Modification:                               */
 /*  AG      102023  created                                     */
 /*  AG      111924  better shim and ref for multi-peak solvents */
-/*                  combined TS versions using #if and #ifdef  	*/
+/*                  combined TS versions using #if and #ifdef   */
 /*                  now returns -1 if shim fails                */
+/*  AG      121526  consolidated solvent table; generalize peak path */
+/*                  consider SNR in solvent peak identification */
+/*                  validate peak counts; fix full plot region bug */
 /****************************************************************/
 /*
 $Id:$
 */
 
-/*  Specify what functions work with your version of Topspin       */
+#include <math.h>
+
+/*  Specify what functions work with your version of Topspin.    */
 #define READPEAKSDEFINED 1 /*  Typically 0 for TS < 3, 1 for TS 3 or higher -- try the other value if compilation fails         */
 #define BSMSDOUBLEDEFINED 1 /*  Typically 0 for TS < 3, 1 for TS 3 or higher -- try the other value if compilation fails        */
 
 #if BSMSDOUBLEDEFINED==0
-	#include <inc/bsms_program>
+           #include <inc/bsms_program>
 #endif
+
 
 /*Running the program here*/
 AUERR = au_1H_fieldfix_shim(curdat);
 QUIT
 
-/*  Specify the scaling between field units and Hz on this system       */
-/*  This is theoretically the 2H frequency ratio of 0.1535, but should	*/
-/*  be empirically determined										                      	*/
+/*  1H solvent definitions                                            */
+/*                                                                    */
+/*  Add new solvents by adding one entry to this table.               */
+/*                                                                    */
+/*  numpeaks:     Number of tall solvent multiplets to consider.      */
+/*  highorlow:    0 = tallest peak, no selwid;                        */
+/*                1 = tallest peak; 2 = most downfield;               */
+/*                3 = most upfield. Any nonzero value uses selwid.    */
+/*  multiplicity: 1 = tallest peak; 2 = average two tallest;          */
+/*                3 = average four tallest.                           */
+/*  reference:    Chemical shift to which the selected peak is set.   */
 
-double fieldbyHz=0.1413;    /*adjust as necessary*/
+struct Solvent {
+    char name[64];
+    int numpeaks;
+    int highorlow;
+    int multiplicity;
+    double reference;
+};
 
-/*  Specify 1H solvents and their largest peak frequencies       */ 
-int numofsolvs = 17;
-char a[64]="Acetic-H4", b[64]="Acetone-H6", c[64]="C6H6", d[64]="CH2Cl2", e[64]="CH3CN", f[64]="CHCl3", g[64]="Dioxane-H8", h[64]="DMF-H7", iletter[64]="DMSO-H6", j[64]="Ethanol-H6", k[64]="H2O", l[64]="Isopropanol-H8", m[64]="Methanol-H4", n[64]="Pyr-H5", o[64]="TFE-H3", p[64]="THF-H8", q[64]="Tol-H8" ;
-char *solvlist[17] = {a,b,c,d,e,f,g,h,iletter,j,k,l,m,n,o,p,q}; 
-int numsolvpeakslist[17] = { 1,1,1,1,1,1,1,2,1,2,1,1,2,3,1,2,1 }; /* number of tall solvent multiplets (just # that may conceivably have the highest intensity) */
-int highorlowlist[17] =    { 1,1,1,1,1,1,1,3,1,3,1,1,3,2,1,3,1 }; /* 0 for no selwid, 1 for tallest peak but use selwid, 2 for most downfield peak, 3 for most upfield peak */
-int multiplicitylist[17] = { 1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,1,1}; /* 1 for use tallest part of multiplet (singlet, triplet etc), 2 for average two tallest (doublet etc), 3 for average 4 tallest (messy multiplets)*/
-double solvpeaklist[17] = {2.04, 2.09, 7.15, 5.33, 1.96, 7.26, 3.53, 2.746, 2.54, 1.11, 4.79, 1.15, 3.34, 8.74, 3.88, 1.79, 2.11};  /* shift to set specified peak to */  
+struct Solvent solvents[] = {
+    {"Acetic-H4",      1, 1, 1, 2.04},
+    {"Acetone-H6",     1, 1, 1, 2.09},
+    {"C6H6",           1, 1, 1, 7.15},
+    {"CH2Cl2",         1, 1, 1, 5.33},
+    {"CH3CN",          1, 1, 1, 1.96},
+    {"CHCl3",          1, 1, 1, 7.26},
+    {"Dioxane-H8",     1, 1, 1, 3.53},
+    {"DMF-H7",         2, 3, 1, 2.746},
+    {"DMSO-H6",        1, 1, 1, 2.54},
+    {"Ethanol-H6",     2, 3, 1, 1.11},
+    {"H2O",            1, 1, 1, 4.79},
+    {"Isopropanol-H8", 1, 1, 1, 1.15},
+    {"Methanol-H4",    2, 3, 1, 3.34},
+    {"Pyr-H5",         3, 2, 2, 8.74},
+    {"TFE-H3",         1, 1, 2, 3.88},
+    {"THF-H8",         2, 3, 1, 1.79},
+    {"Tol-H8",         1, 1, 1, 2.11}
+};
 
 /*
 Note that as of 2024 these shifts are mostly a little wrong! They are ignoring isotope effects which in some cases are 
 quite significant! Getting more accurate values here is a work in progress.
 */
+
+/*  Specify the scaling between field units and Hz on this system.     */
+/*  This is theoretically the 2H frequency ratio of 0.1535, but should */
+/*  be empirically determined.                                         */
+double fieldbyHz=0.1413;    /*adjust as necessary*/
+
+/*  Peak-picking and spectrum-quality parameters.                      */
+#define MI_MAX_RETRIES 4
+#define MI_RETRY_FLOOR 0.1
+#define MINIMUM_SNR 500.0
+#define NOISE_REGION_WIDTH 1.5
+#define NOISE_EDGE_GUARD 1.0
+#define NOISE_PEAK_GUARD 0.15
+#define NOISE_SCAN_STEP 0.50
+#define NOISE_REFINE_STEP 0.05
 
 /*  Define some global constants and variables         */
 #define TLL 1024
@@ -61,166 +107,405 @@ FILE *fptr;
 /*Functions ****************************************************/
 
 /*orderPeaks***************************************************
-groups peaks into multiplets (roughly) and orders these by intensity
-excludes peaks shorter than 1/10 the height of the tallest signal */
+Runs PP with a bounded MI retry if the peak list exceeds 500 entries,
+optionally checks spectrum SNR, then groups peaks into multiplets and
+retains signals at least 1/10 the height of the tallest signal. */
 
-double* orderPeaks(const char* curdat){
+int orderPeaks(const char* curdat, double *ppmlist, int check_snr){
 
-PP
-ERRORABORT
-
-double  int_1=0.0, int_2=0.0, int_3=0.0, int_4=0.0, ppm_1=0.0, ppm_2=0.0, ppm_3=0.0, ppm_4=0.0;
-double* ppmlist = malloc(4*sizeof(double));
-float   offset, plw1, PSH, PSP, IPS;
-int numPeaks, exit_par=0;
-double PeakIntensityList[500], PeakFreqPPMList[500], PeakIntensityShortList[500], PeakFreqPPMShortList[500];;
+double  int_1=0.0, int_2=0.0, int_3=0.0, int_4=0.0;
+double  ppm_1=0.0, ppm_2=0.0, ppm_3=0.0, ppm_4=0.0;
+float   PSH, PSP, IPS;
+int numPeaks, i=0, j=0, found;
+double PeakIntensityList[500], PeakFreqPPMList[500];
+double PeakIntensityShortList[501], PeakFreqPPMShortList[501];
 double peakIntensity, peakFreqPPM, peakThresh=0.0, maxJHz, maxJppm, magnetfield;
+double spec_high, spec_low;
+float noise_high, noise_low;
+double candidate_low, candidate_high, best_low=0.0;
+double best_peak_sum, candidate_peak_sum;
+float snr, candidate_snr, best_snr;
+float old_noisf1, old_noisf2, old_sigf1, old_sigf2;
+float original_mi, current_mi;
+int best_peak_count, candidate_peak_count, k;
+int have_best;
+int attempt, overflow;
 
-maxJHz=20; /*   max J coupling for solvent peaks     */ 
+/* The caller uses only the number of shifts returned in ppmlist. */
+for (i=0; i<4; i++) ppmlist[i]=0.0;
+
+maxJHz=20; /*   max J coupling for solvent peaks     */
 FETCHPARS("BF1", &magnetfield)
 maxJppm=maxJHz/magnetfield;
 
-/*  Get peak list or at least value of numPeaks	*/
-
-#if READPEAKSDEFINED==1
-	numPeaks = readPeakList(PROCPATH(0));
-#else
+/* PP can return too many small peaks when MI is set very low. Save the
+   user's setting and increase it only as much as needed to get a safe list. */
+FETCHPARS("MI", &original_mi)
+current_mi=original_mi;
+numPeaks=501;
+for (attempt=0; attempt<=MI_MAX_RETRIES; attempt++)
 {
-	XCMD("sendgui convertpeaklist txt")
-	ERRORABORT
-		
-	#ifdef PROCPATH
-	{	(void)sprintf(path,"%s/peak.txt",PROCPATH(0)); }
-	#else
-	{ (void)sprintf(path,"%s/data/%s/nmr/%s/%d/pdata/%d/peak.txt",disk,user,name,expno,procno); }
-	#endif					
-		    		    
-	fptr=fopen(path,"r");
-	
-	if (fptr==NULL)
-	{
-		Proc_err(DEF_ERR_OPT,"Cannot open %s for reading",path);
-		ABORT
-	}
-	TIMES(4)
-	
-	fgets(del,sizeof(del),fptr);
-	END
+    STOREPAR("MI", current_mi)
+    PP
+    /* Restore immediately after PP, even if the command reports an error. */
+    STOREPAR("MI", original_mi)
+    ERRORABORT
 
-	int i=0;
-	while (fscanf(fptr,"%*d %*f %f %f %f",&PSH,&PSP,&IPS)>2)
-	{
-		PeakIntensityList[i]=IPS;
-		PeakFreqPPMList[i]=PSP;
-		i=i+1;
-	}
-	
-	fclose(fptr);
-	unlink(path);
-	numPeaks=i;
-}
+    /* Get peak list. The legacy parser and the newer API share a 500-peak limit. */
+#if READPEAKSDEFINED==1
+    numPeaks = readPeakList(PROCPATH(0));
+    if (numPeaks < 0)
+    {
+        freePeakList();
+        Proc_err(DEF_ERR_OPT,
+                 "TopSpin could not read the processed peak list (readPeakList returned %d).",
+                 numPeaks);
+        return(-3);
+    }
+    if (numPeaks <= 500)
+    {
+        if (numPeaks > 0)
+        {
+            /* Copy the API peak list into local arrays before SINO runs. SINO
+               performs its own peak picking, so preserve these values locally. */
+            for (i=0; i<numPeaks; i++)
+            {
+                PeakIntensityList[i] = getPeakIntensity(i);
+                PeakFreqPPMList[i] = getPeakFreqPPM(i);
+            }
+        }
+        freePeakList();
+        break;
+    }
+    freePeakList();
+#else
+    {
+        XCMD("sendgui convertpeaklist txt")
+        ERRORABORT
+        (void)sprintf(path, "%s", PROCPATH("peak.txt"));
+
+        fptr=fopen(path,"r");
+        if (fptr==NULL)
+        {
+            STOREPAR("MI", original_mi)
+            Proc_err(DEF_ERR_OPT,"Cannot open %s for reading",path);
+            ABORT
+        }
+        TIMES(4)
+        fgets(del,sizeof(del),fptr);
+        END
+
+        i=0;
+        overflow=0;
+        while (fscanf(fptr,"%*d %*f %f %f %f",&PSH,&PSP,&IPS)>2)
+        {
+            if (i >= 500) { overflow=1; break; }
+            PeakIntensityList[i]=IPS;
+            PeakFreqPPMList[i]=PSP;
+            i++;
+        }
+
+        fclose(fptr);
+        unlink(path);
+        numPeaks = overflow ? 501 : i;
+        if (!overflow) break;
+    }
 #endif
 
-/*  Get the height of the highest peak, then use 1/10 of that as a threshold for peaks considered	*/
-int i=0;
+    if (attempt == MI_MAX_RETRIES)
+    {
+        STOREPAR("MI", original_mi)
+        Proc_err(DEF_ERR_OPT,
+                 "PP still returns more than 500 peaks after %d threshold increases (MI %.3f); field correction aborted.",
+                 MI_MAX_RETRIES, current_mi);
+        return(-1);
+    }
+
+    /* MI is a relative intensity in TopSpin. Doubling it progressively
+       suppresses weak peaks without changing the threshold unnecessarily. */
+    if (current_mi > 0.0)
+        current_mi *= 2.0;
+    else
+        current_mi = MI_RETRY_FLOOR;
+}
+
+/* Restore the user's processing parameter immediately; the picked list is
+   already in local memory and is unaffected by restoring MI. */
+STOREPAR("MI", original_mi)
+if (attempt > 0 && debugflag > 1)
+    Proc_err(ERROPT_AK_OK,
+             "DEBUG peak picking: %d peaks after %d MI increases (MI %.3f; original %.3f)",
+             numPeaks, attempt, current_mi, original_mi);
+
+if (numPeaks <= 0)
+{
+    return(0);
+}
+
+/* On the full-spectrum pass, select a 1.5 ppm noise window by measuring
+   SINO's actual SNR in candidate windows. Exclude the spectrum edges, where
+   baseline distortion can make the noise estimate unreliable. */
+if (check_snr)
+{
+    FETCHPAR("F1P", &spec_high)
+    FETCHPAR("F2P", &spec_low)
+
+    /* A 1 ppm edge guard plus the 1.5 ppm noise window requires 3.5 ppm. */
+    if (spec_high <= spec_low ||
+        (spec_high - spec_low) <
+        (NOISE_REGION_WIDTH + 2.0 * NOISE_EDGE_GUARD))
+    {
+        Proc_err(DEF_ERR_OPT,
+                 "Spectrum is too narrow for a 1.5 ppm noise region with 1 ppm edge guards; SNR check cannot be performed.");
+        return(-2);
+    }
+
+    FETCHPAR("NOISF1", &old_noisf1)
+    FETCHPAR("NOISF2", &old_noisf2)
+    FETCHPAR("SIGF1", &old_sigf1)
+    FETCHPAR("SIGF2", &old_sigf2)
+
+    /* Keep the signal region fixed at the full spectrum while testing noise
+       windows. The highest SINO result therefore identifies the lowest-noise
+       candidate. First scan coarsely, then refine around the best candidate. */
+    STOREPAR("SIGF1", spec_high)
+    STOREPAR("SIGF2", spec_low)
+    best_snr = -1.0;
+    best_peak_count = 2147483647;
+    best_peak_sum = 1.0e300;
+    have_best = 0;
+
+    candidate_low = spec_low + NOISE_EDGE_GUARD;
+    while (candidate_low + NOISE_REGION_WIDTH <=
+           spec_high - NOISE_EDGE_GUARD + 0.000001)
+    {
+        candidate_high = candidate_low + NOISE_REGION_WIDTH;
+        candidate_peak_count = 0;
+        candidate_peak_sum = 0.0;
+
+        for (k=0; k<numPeaks; k++)
+        {
+            peakFreqPPM = PeakFreqPPMList[k];
+            peakIntensity = PeakIntensityList[k];
+            if (peakFreqPPM >= candidate_low-NOISE_PEAK_GUARD &&
+                peakFreqPPM <= candidate_high+NOISE_PEAK_GUARD)
+            {
+                candidate_peak_count++;
+                candidate_peak_sum += fabs(peakIntensity);
+            }
+        }
+
+        STOREPAR("NOISF1", candidate_high)
+        STOREPAR("NOISF2", candidate_low)
+        SINO
+        FETCHPARS("SINO", &candidate_snr)
+
+        /* NaN, negative, or implausibly large values are not usable SNRs. */
+        if (candidate_snr != candidate_snr ||
+            candidate_snr < 0.0 || candidate_snr > 1.0e30)
+        {
+            candidate_low += NOISE_SCAN_STEP;
+            continue;
+        }
+
+        if (!have_best || candidate_snr > best_snr ||
+            (candidate_snr == best_snr &&
+             (candidate_peak_count < best_peak_count ||
+              (candidate_peak_count == best_peak_count &&
+               candidate_peak_sum < best_peak_sum))))
+        {
+            best_snr = candidate_snr;
+            best_peak_count = candidate_peak_count;
+            best_peak_sum = candidate_peak_sum;
+            best_low = candidate_low;
+            have_best = 1;
+        }
+        candidate_low += NOISE_SCAN_STEP;
+    }
+
+    /* Refine the location in 0.05 ppm steps around the best coarse window. */
+    {
+        double coarse_best_low = best_low;
+        double refine_start = coarse_best_low - NOISE_SCAN_STEP;
+        double refine_end = coarse_best_low + NOISE_SCAN_STEP;
+        if (refine_start < spec_low + NOISE_EDGE_GUARD)
+            refine_start = spec_low + NOISE_EDGE_GUARD;
+        if (refine_end + NOISE_REGION_WIDTH >
+            spec_high - NOISE_EDGE_GUARD)
+            refine_end = spec_high - NOISE_EDGE_GUARD - NOISE_REGION_WIDTH;
+
+        candidate_low = refine_start;
+        while (candidate_low <= refine_end + 0.000001)
+        {
+            candidate_high = candidate_low + NOISE_REGION_WIDTH;
+            candidate_peak_count = 0;
+            candidate_peak_sum = 0.0;
+
+            for (k=0; k<numPeaks; k++)
+            {
+                peakFreqPPM = PeakFreqPPMList[k];
+                peakIntensity = PeakIntensityList[k];
+                if (peakFreqPPM >= candidate_low-NOISE_PEAK_GUARD &&
+                    peakFreqPPM <= candidate_high+NOISE_PEAK_GUARD)
+                {
+                    candidate_peak_count++;
+                    candidate_peak_sum += fabs(peakIntensity);
+                }
+            }
+
+            STOREPAR("NOISF1", candidate_high)
+            STOREPAR("NOISF2", candidate_low)
+            SINO
+            FETCHPARS("SINO", &candidate_snr)
+
+            if (candidate_snr != candidate_snr ||
+                candidate_snr < 0.0 || candidate_snr > 1.0e30)
+            {
+                candidate_low += NOISE_REFINE_STEP;
+                continue;
+            }
+
+            if (candidate_snr > best_snr ||
+                (candidate_snr == best_snr &&
+                 (candidate_peak_count < best_peak_count ||
+                  (candidate_peak_count == best_peak_count &&
+                   candidate_peak_sum < best_peak_sum))))
+            {
+                best_snr = candidate_snr;
+                best_peak_count = candidate_peak_count;
+                best_peak_sum = candidate_peak_sum;
+                best_low = candidate_low;
+            }
+            candidate_low += NOISE_REFINE_STEP;
+        }
+    }
+
+    if (!have_best)
+    {
+        STOREPAR("NOISF1", old_noisf1)
+        STOREPAR("NOISF2", old_noisf2)
+        STOREPAR("SIGF1", old_sigf1)
+        STOREPAR("SIGF2", old_sigf2)
+        Proc_err(DEF_ERR_OPT,
+                 "SINO did not produce a valid SNR for any candidate noise region; field correction aborted.");
+        return(-2);
+    }
+
+    noise_low = best_low;
+    noise_high = best_low + NOISE_REGION_WIDTH;
+
+    /* Re-run SINO with the selected window to leave its result and parameters
+       in a well-defined state, then restore the user's original parameters. */
+    STOREPAR("NOISF1", noise_high)
+    STOREPAR("NOISF2", noise_low)
+    SINO
+    FETCHPARS("SINO", &snr)
+
+    STOREPAR("NOISF1", old_noisf1)
+    STOREPAR("NOISF2", old_noisf2)
+    STOREPAR("SIGF1", old_sigf1)
+    STOREPAR("SIGF2", old_sigf2)
+
+    if (debugflag > 1)
+        Proc_err(ERROPT_AK_OK,
+                 "DEBUG SNR %.1f; noise region %.2f to %.2f ppm",
+                 snr, noise_high, noise_low);
+
+    if (snr != snr || snr < 0.0 || snr > 1.0e30)
+    {
+        Proc_err(DEF_ERR_OPT,
+                 "SINO returned an invalid SNR value; field correction aborted.");
+        return(-2);
+    }
+    if (snr < MINIMUM_SNR)
+    {
+        Proc_err(DEF_ERR_OPT,
+                 "Spectrum SNR %.1f is below the required minimum of %.0f; field correction aborted.",
+                 snr, MINIMUM_SNR);
+        return(-2);
+    }
+}
+
+/* Get the height of the highest peak; retain peaks at least 1/10 as tall. */
+i=0;
 while (i<numPeaks)
 {
-	#if READPEAKSDEFINED==1
-		peakIntensity = getPeakIntensity(i);
-	#else
-		peakIntensity = PeakIntensityList[i];
-	#endif
-	if (peakIntensity>peakThresh)	{ peakThresh=peakIntensity; }
-	i++;
+    peakIntensity = PeakIntensityList[i];
+    if (peakIntensity>peakThresh) peakThresh=peakIntensity;
+    i++;
 }
 peakThresh=peakThresh/10;
 
-/*  Sort peaks into multiplets - this may produce extra 'multiplets' for high multiplicity but is probably fine	*/
+/* Group nearby peaks into multiplets. Index zero is a sentinel. */
 i=0;
-int j=0;
 PeakFreqPPMShortList[0]=-400;
 PeakIntensityShortList[0]=0;
-
 while (i<numPeaks)
 {
-	#if READPEAKSDEFINED==1
-		peakIntensity = getPeakIntensity(i);
-		peakFreqPPM   = getPeakFreqPPM(i);
-	#else
-		peakIntensity = PeakIntensityList[i];
-		peakFreqPPM   = PeakFreqPPMList[i];
-	#endif
-	
-	if (peakIntensity > peakThresh ) 
-	{
-	if ( abs(peakFreqPPM - PeakFreqPPMShortList[j]) > maxJppm )
-		{
-		j++;
-		PeakFreqPPMShortList[j]=peakFreqPPM;
-		PeakIntensityShortList[j]=peakIntensity;
-		}
-	else if (peakIntensity > PeakIntensityShortList[j] )
-		{
-		PeakFreqPPMShortList[j]=peakFreqPPM;
-		PeakIntensityShortList[j]=peakIntensity;
-		}
-	}
-	i++;
+    peakIntensity = PeakIntensityList[i];
+    peakFreqPPM   = PeakFreqPPMList[i];
+
+    if (peakIntensity > peakThresh)
+    {
+        if (fabs(peakFreqPPM - PeakFreqPPMShortList[j]) > maxJppm)
+        {
+            j++;
+            PeakFreqPPMShortList[j]=peakFreqPPM;
+            PeakIntensityShortList[j]=peakIntensity;
+        }
+        else if (peakIntensity > PeakIntensityShortList[j])
+        {
+            PeakFreqPPMShortList[j]=peakFreqPPM;
+            PeakIntensityShortList[j]=peakIntensity;
+        }
+    }
+    i++;
 }
 
-/*  Sort multiplets into four tallest	*/
-
+/* Retain the four tallest multiplets */
 i=0;
 while (i<j)
 {
-	peakIntensity = PeakIntensityShortList[i+1];
-	peakFreqPPM   = PeakFreqPPMShortList[i+1];
-	
+    peakIntensity = PeakIntensityShortList[i+1];
+    peakFreqPPM   = PeakFreqPPMShortList[i+1];
+
     if (peakIntensity > int_1)
     {
-	int_4=int_3;
-	ppm_4=ppm_3;
-	int_3=int_2;
-	ppm_3=ppm_2;
-	int_2=int_1;
-	ppm_2=ppm_1;                                        
-	int_1 = peakIntensity;
-	ppm_1 = peakFreqPPM;   
+        int_4=int_3; ppm_4=ppm_3;
+        int_3=int_2; ppm_3=ppm_2;
+        int_2=int_1; ppm_2=ppm_1;
+        int_1=peakIntensity; ppm_1=peakFreqPPM;
     }
-	else if (peakIntensity > int_2) 
-	{
-	int_4=int_3;
-	ppm_4=ppm_3;
-	int_3=int_2;
-	ppm_3=ppm_2;											
-	int_2 = peakIntensity; 
-	ppm_2 = peakFreqPPM; 	
-	}
-	else if (peakIntensity > int_3) 
-	{
-	int_4=int_3;
-	ppm_4=ppm_3;			
-	int_3 = peakIntensity; 
-	ppm_3 = peakFreqPPM;  	
-	}	
-	else if (peakIntensity > int_4) 
-	{
-	int_4 = peakIntensity; 
-	ppm_4 = peakFreqPPM;
-	ppmlist[3]=ppm_4;      	
-	}
-	i++;	
+    else if (peakIntensity > int_2)
+    {
+        int_4=int_3; ppm_4=ppm_3;
+        int_3=int_2; ppm_3=ppm_2;
+        int_2=peakIntensity; ppm_2=peakFreqPPM;
+    }
+    else if (peakIntensity > int_3)
+    {
+        int_4=int_3; ppm_4=ppm_3;
+        int_3=peakIntensity; ppm_3=peakFreqPPM;
+    }
+    else if (peakIntensity > int_4)
+    {
+        int_4=peakIntensity; ppm_4=peakFreqPPM;
+    }
+    i++;
 }
 
-  ppmlist[0]=ppm_1;   
-	ppmlist[1]=ppm_2;      		
-  ppmlist[2]=ppm_3;      	
-	ppmlist[3]=ppm_4;   
-		
-  #if READPEAKSDEFINED==1
-		freePeakList();	/*This command is important so we can re-run PP again later */
-	#endif
-return(ppmlist);
+ppmlist[0]=ppm_1;
+ppmlist[1]=ppm_2;
+ppmlist[2]=ppm_3;
+ppmlist[3]=ppm_4;
+
+found = j;
+if (found > 4) found=4;
+if (debugflag > 1)
+    Proc_err(ERROPT_AK_OK,
+             "DEBUG peak analysis: %d picked peaks, %d multiplets (%s pass)",
+             numPeaks, found, check_snr ? "full-spectrum" : "peak-selection");
+return(found);
 }
 
 /*getSolvPeak***************************************************
@@ -230,89 +515,138 @@ chooses the highest or lowest peaks (depending on highorlow)
 zooms in, then returns the highest (or avg of two highest if 
 doublet, quartet, etc) shift */
 
-double getSolvPeak(int numsolvpeaks, int highorlow, int multiplicity, const char* curdat)
+int getSolvPeak(int numsolvpeaks, int highorlow, int multiplicity,
+                const char* curdat, double *ppm_result)
 {
 double  byshift_1=-100, byshift_2=-100, byshift_3=-100, byshift_4=-100;
-double  ppm_ref, ppm_temp;
-double peakIntensity, peakFreqPPM;
-double *ppmlist;
-double byshift_list[4];
-int i=0;
+double  ppm_ref;
+double  ppmlist[4], ppmlist2[4];
+double  byshift_list[4];
+int i=0, found, required_components;
 
-ppmlist=orderPeaks(curdat);
-/*sort the up-to four tallest peaks by shift */
+required_components = (multiplicity==3 ? 4 : multiplicity);
+if (numsolvpeaks < 1 || numsolvpeaks > 4 ||
+    multiplicity < 1 || multiplicity > 3)
+{
+    Proc_err(DEF_ERR_OPT,"Invalid solvent peak-count or multiplicity setting.");
+    return(-1);
+}
+
+found=orderPeaks(curdat, ppmlist, 0);
+if (found == -2 || found < -1)
+    return(-1); /* orderPeaks already reported the specific failure. */
+if (found == -1)
+{
+    Proc_err(DEF_ERR_OPT,"Peak list exceeds the 500-peak safety limit.");
+    return(-1);
+}
+if (found == 0)
+{
+    Proc_err(DEF_ERR_OPT,"No usable peaks found in the processed spectrum.");
+    return(-1);
+}
+if (found < numsolvpeaks)
+{
+    Proc_err(DEF_ERR_OPT,"Need %d solvent multiplets, but found only %d.",
+             numsolvpeaks, found);
+    return(-1);
+}
+
+/* Sort the requested number of tallest multiplets by chemical shift. */
 while (i<numsolvpeaks)
 {
-    peakFreqPPM = ppmlist[i];
-
+    double peakFreqPPM = ppmlist[i];
     if (peakFreqPPM > byshift_1)
     {
-	byshift_4=byshift_3;
-	byshift_3=byshift_2;    	
-	byshift_2=byshift_1;    	
-	byshift_1=peakFreqPPM;
+        byshift_4=byshift_3;
+        byshift_3=byshift_2;
+        byshift_2=byshift_1;
+        byshift_1=peakFreqPPM;
     }
-	else if (peakFreqPPM > byshift_2) 
-	{  	
-	byshift_4=byshift_3;		  
-	byshift_3=byshift_2;    	
-	byshift_2=peakFreqPPM;
-	}
-	else if (peakFreqPPM > byshift_3) 
-	{
-	byshift_4=byshift_3;		
-	byshift_3=peakFreqPPM;
-	}
-	else  
-	{
-	byshift_4=peakFreqPPM;
-	}
-	i++;
+    else if (peakFreqPPM > byshift_2)
+    {
+        byshift_4=byshift_3;
+        byshift_3=byshift_2;
+        byshift_2=peakFreqPPM;
+    }
+    else if (peakFreqPPM > byshift_3)
+    {
+        byshift_4=byshift_3;
+        byshift_3=peakFreqPPM;
+    }
+    else
+    {
+        byshift_4=peakFreqPPM;
+    }
+    i++;
 }
 
-/* if we want lowest shift */
-if ( highorlow == 3 ) { 
-		
-byshift_list[0] = byshift_1;
-byshift_list[1] = byshift_2;
-byshift_list[2] = byshift_3;
-byshift_list[3] = byshift_4;
-
-ppm_ref=byshift_list[-1+numsolvpeaks]; 
+/* If we want the lowest shift, select the lowest of the requested candidates. */
+if (highorlow == 3)
+{
+    byshift_list[0]=byshift_1;
+    byshift_list[1]=byshift_2;
+    byshift_list[2]=byshift_3;
+    byshift_list[3]=byshift_4;
+    ppm_ref=byshift_list[numsolvpeaks-1];
 }
-else {ppm_ref=byshift_1; } /* if we want the highest shift */
+else
+{
+    ppm_ref=byshift_1;
+}
 
-/* change window to be just right on top of solvent peak */
-double sf;
-FETCHPARS("SF", &sf);
-double f1p = ppm_ref + 25.0 / sf;
-double f2p = ppm_ref - 25.0 / sf;
-STOREPAR("F2P", f2p)
-STOREPAR("F1P", f1p)
+/* Zoom around the selected solvent signal and inspect its component peaks. */
+{
+    double sf;
+    double f1p, f2p;
+    FETCHPARS("SF", &sf);
+    f1p=ppm_ref + 25.0 / sf;
+    f2p=ppm_ref - 25.0 / sf;
+    STOREPAR("F2P", f2p)
+    STOREPAR("F1P", f1p)
+}
 
-double *ppmlist2 = orderPeaks(curdat); /* order these peaks in the close-up window*/
+found=orderPeaks(curdat, ppmlist2, 0);
+if (found < -1)
+    return(-1); /* orderPeaks already reported the specific failure. */
+if (found == -1)
+{
+    Proc_err(DEF_ERR_OPT,"Close-up peak list exceeds the 500-peak safety limit.");
+    return(-1);
+}
+if (found == 0)
+{
+    Proc_err(DEF_ERR_OPT,"No usable peaks found in the selected solvent signal.");
+    return(-1);
+}
+if (found < required_components)
+{
+    Proc_err(DEF_ERR_OPT,"Selected solvent signal needs %d peaks, but only %d were found.",
+             required_components, found);
+    return(-1);
+}
 
-/*select highest peak, two highest peaks, or 4 highest peaks depending on value of 'multiplicity' */
-if ( multiplicity==1 ) { ppm_ref=ppmlist2[0]; }
-else if ( multiplicity==2) { ppm_ref=(ppmlist2[0]+ppmlist2[1])/2; }
-else { ppm_ref= (ppmlist2[0]+ppmlist2[1]+ppmlist2[2]+ppmlist2[3])/4; }
+/* Select the tallest component, average of two, or average of four. */
+if (multiplicity==1) ppm_ref=ppmlist2[0];
+else if (multiplicity==2) ppm_ref=(ppmlist2[0]+ppmlist2[1])/2;
+else ppm_ref=(ppmlist2[0]+ppmlist2[1]+ppmlist2[2]+ppmlist2[3])/4;
 
-return(ppm_ref);
-
+*ppm_result=ppm_ref;
+return(0);
 }
 
 /*collectspec***************************************************
 function to collect a new spectrum and phase */
 void collectspec(int digmod, const char* curdat)
 {
-	RGA										
+           RGA                                                                                                              
 
-#ifdef ZG_OVERWRITE
-	ZG_OVERWRITE
+#ifdef     ZG_OVERWRITE
+           ZG_OVERWRITE
 #else
-	ZG
+           ZG
 #endif
-	
+           
 ERRORABORT
 EF
 ERRORABORT              
@@ -326,15 +660,14 @@ else
 /********************************************/
 /* movefield-- moves field to reference */
  
-void movefield(int numsolvpeaks, int highorlow, int multiplicity, double solvpeak, double fieldbyHz, const char* curdat) 
+int movefield(int numsolvpeaks, int highorlow, int multiplicity,
+              double solvpeak, double fieldbyHz, const char* curdat)
 {
-double sf, field_value_double;
-double maxpsh=getSolvPeak(numsolvpeaks, highorlow, multiplicity, curdat);
+double sf, field_value_double, maxpsh;
 int add_to_field_int, field_value;
 
-#if READPEAKSDEFINED==1
-	freePeakList();	/*This command is important so we can re-run PP again later */
-#endif
+if (getSolvPeak(numsolvpeaks, highorlow, multiplicity, curdat, &maxpsh) != 0)
+    return(-1);
 
 FETCHPAR("SF", &sf)
 double sfo1 = sf + maxpsh * 1.0e-6;
@@ -344,17 +677,36 @@ double add_to_field_Hz = maxpsh - solvpeak * sfo1;
 double add_to_field = add_to_field_Hz * fieldbyHz;
 add_to_field_int = (int) add_to_field;
 
-#if BSMSDOUBLEDEFINED==1	 
-	GetBsmsDoubleValue(BSMS_FIELD, &field_value_double);
-	PutBsmsFloatValue(BSMS_FIELD, field_value_double+add_to_field);
+#if BSMSDOUBLEDEFINED==1
+    GetBsmsDoubleValue(BSMS_FIELD, &field_value_double);
+    PutBsmsFloatValue(BSMS_FIELD, field_value_double+add_to_field);
 #else
-#ifdef GETBSMSVAL	 
-	GETBSMSVAL(BSN_FIELD,field_value);
-	field_value=field_value + add_to_field_int;
-	PUTBSMSVAL(BSN_FIELD,field_value);
+#ifdef GETBSMSVAL
+    GETBSMSVAL(BSN_FIELD,field_value);
+    field_value=field_value + add_to_field_int;
+    PUTBSMSVAL(BSN_FIELD,field_value);
 #endif
 #endif
 
+return(0);
+}
+
+/* Restore the temporary experiment's plot/settings and return to the user's dataset. */
+void restoreOriginalState(const char* curdat, const char* name,
+                          int expno_orig, int procno_orig,
+                          const char* disk, const char* user,
+                          double f1porig, double f2porig, int pscal_save,
+                          const char* solvent, int zgsafety)
+{
+    STOREPAR("F1P", f1porig)
+    STOREPAR("F2P", f2porig)
+    STOREPAR("PSCAL", pscal_save)
+    STOREPAR("SOLVENT", solvent)
+#ifndef ZG_OVERWRITE
+    if (zgsafety == 1)
+        CPR_exec("env set UXNMR_SAFETY=on", WAIT_TERM);
+#endif
+    DATASET(name, expno_orig, procno_orig, disk, user);
 }
 
 /********************************************/
@@ -363,45 +715,55 @@ int au_1H_fieldfix_shim(const char* curdat)
 {
 
 /*  Initialize some variables*/
-int     digmod, noofscans, pscal_save, i, numPeaks, highorlow, numsolvpeaks, multiplicity, zgsafety;
+int     digmod, noofscans, pscal_save, i, numPeaks, highorlow, numsolvpeaks, multiplicity, zgsafety=0;
+int     numofsolvs = sizeof(solvents) / sizeof(solvents[0]);
 int     expno_orig, procno_orig, add_to_field_int=0, field_value=0, shimfail=0;
 float   offset, plw1;
 double  peakFreqHz, peakFreqPPM, peakIntensity, maxpsh;
 double  f1p, f2p, f1pfull, f2pfull, f1porig, f2porig, sf, sw_p, sfo1, sr, solvpeak=0.0, maxJHz, maxJppm;
-double  add_to_field=0, add_to_field_Hz=0, field_value_double;
-char    solvent[64], topshimcmd[64];
+double  snrppmlist[4];
+int     snrcheck;
+double  add_to_field=0, add_to_field_Hz=0, field_value_double, ppm_ref;
+char    solvent[64], topshimcmd[160];
 const char* parname = "FIELD";
 
 FETCHPAR("SOLVENT", solvent)
 
-/*   identify parameters from lists above corresponding to actual solvent     */ 
-int solv_i = 0;   	
-while (solv_i<numofsolvs)    		{
-	if (strcmp(solvent, solvlist[solv_i]) == 0) {
-		solvpeak=solvpeaklist[solv_i]; 
-		numsolvpeaks=numsolvpeakslist[solv_i];
-		highorlow=highorlowlist[solv_i];		
-		multiplicity=multiplicitylist[solv_i];
-		}   	   
-	solv_i++;
-	}
-	if (solvpeak==0){
-		Proc_err(DEF_ERR_OPT,"Solvent not found");
-		ABORT}
-										
+/* Identify the solvent and retrieve all settings from one table entry. */
+int solv_i = 0;
+int solvent_found = 0;
+
+while (solv_i < numofsolvs) {
+    if (strcmp(solvent, solvents[solv_i].name) == 0) {
+        solvpeak = solvents[solv_i].reference;
+        numsolvpeaks = solvents[solv_i].numpeaks;
+        highorlow = solvents[solv_i].highorlow;
+        multiplicity = solvents[solv_i].multiplicity;
+        solvent_found = 1;
+        break;
+    }
+    solv_i++;
+}
+
+if (!solvent_found) {
+    Proc_err(DEF_ERR_OPT, "Solvent not found: %s", solvent);
+    ABORT
+}
+
+                                                                                                              
 #ifndef ZG_OVERWRITE
 {
-	/* Turn zg safety off if on. Turn it back on at the end. */
-	envpnt = getenv("UXNMR_SAFETY");
-	zgsafety = 0;
-	if (envpnt != NULL)
-	{
-		if (strcasecmp(envpnt, "on") == 0)
-		{
-			zgsafety = 1;
-			CPR_exec("env set UXNMR_SAFETY=off", WAIT_TERM);
-		}
-	}
+           /* Turn zg safety off if on. Turn it back on at the end. */
+           envpnt = getenv("UXNMR_SAFETY");
+           zgsafety = 0;
+           if (envpnt != NULL)
+           {
+                      if (strcasecmp(envpnt, "on") == 0)
+                      {
+                                 zgsafety = 1;
+                                 CPR_exec("env set UXNMR_SAFETY=off", WAIT_TERM);
+                      }
+           }
 }
 #endif
 
@@ -424,6 +786,7 @@ collectspec(digmod, curdat);
         
 /*********************************************/
 /* store the current plotregion */
+FETCHPAR("F1P", &f1porig)
 FETCHPAR("F2P", &f2porig)
 FETCHPAR("PSCAL", &pscal_save)
 
@@ -435,41 +798,90 @@ FETCHPARS("OFFSET", &offset)
 FETCHPARS("SW_p", &sw_p)
 FETCHPARS("SF", &sf)
 f1pfull = offset;
-f2pfull = f1p - sw_p / sf;
+f2pfull = f1pfull - sw_p / sf;
 STOREPAR("F1P", f1pfull)
 STOREPAR("F2P", f2pfull)
 
+/* Check spectrum quality once, on the initial full-spectrum acquisition.
+   Later solvent-peak measurements must not repeat this SNR test. */
+snrcheck = orderPeaks(curdat, snrppmlist, 1);
+if (snrcheck == -2)
+{
+    restoreOriginalState(curdat, name, expno_orig, procno_orig, disk, user,
+                         f1porig, f2porig, pscal_save, solvent, zgsafety);
+    return(-1);
+}
+if (snrcheck == -1)
+{
+    Proc_err(DEF_ERR_OPT,"Initial spectrum peak list exceeds the 500-peak safety limit.");
+    restoreOriginalState(curdat, name, expno_orig, procno_orig, disk, user,
+                         f1porig, f2porig, pscal_save, solvent, zgsafety);
+    return(-1);
+}
+if (snrcheck < 0)
+{
+    restoreOriginalState(curdat, name, expno_orig, procno_orig, disk, user,
+                         f1porig, f2porig, pscal_save, solvent, zgsafety);
+    return(-1);
+}
+
  /* run getSolvPeak to find appropriate solvent peak to reference to */
-double ppm_ref=getSolvPeak(numsolvpeaks, highorlow, multiplicity, curdat);
+if (getSolvPeak(numsolvpeaks, highorlow, multiplicity, curdat, &ppm_ref) != 0)
+{
+    restoreOriginalState(curdat, name, expno_orig, procno_orig, disk, user,
+                         f1porig, f2porig, pscal_save, solvent, zgsafety);
+    return(-1);
+}
 STOREPAR("F1P", f1pfull)
 STOREPAR("F2P", f2pfull)
 
  /* shim on solvent peak */
-if (highorlow > 0) { sprintf(topshimcmd, "topshim lockoff 1h durmax=90 ordmax=3 selwid=0.5 O1p=%.*e", 64, ppm_ref); }
-else {sprintf(topshimcmd, "topshim lockoff 1h durmax=90 ordmax=3 O1p=%.*e", 64, ppm_ref); }
+if (highorlow > 0) { sprintf(topshimcmd, "topshim lockoff 1h durmax=90 ordmax=3 selwid=0.5 O1p=%.*e", 10, ppm_ref); }
+else {sprintf(topshimcmd, "topshim lockoff 1h durmax=90 ordmax=3 O1p=%.*e", 10, ppm_ref); }
 XCMD(topshimcmd)
 
 /*collect a spectrum and phase*/
 collectspec(digmod, curdat);
 
 /* move field */
-movefield(numsolvpeaks, highorlow, multiplicity, solvpeak, fieldbyHz, curdat);
+if (movefield(numsolvpeaks, highorlow, multiplicity, solvpeak, fieldbyHz, curdat) != 0)
+{
+    restoreOriginalState(curdat, name, expno_orig, procno_orig, disk, user,
+                         f1porig, f2porig, pscal_save, solvent, zgsafety);
+    return(-1);
+}
 STOREPAR("F1P", f1pfull)
 STOREPAR("F2P", f2pfull)
 
 /* shim again, having moved field */
-if (highorlow > 0) {sprintf(topshimcmd, "topshim lockoff 1h ordmax=5 selwid=0.5 O1p=%.*e", 64, solvpeak); }
-else {	sprintf(topshimcmd, "topshim lockoff 1h ordmax=5 O1p=%.*e", 64, solvpeak); }
+if (highorlow > 0) {sprintf(topshimcmd, "topshim lockoff 1h ordmax=5 selwid=0.5 O1p=%.*e", 10, solvpeak); }
+else {           sprintf(topshimcmd, "topshim lockoff 1h ordmax=5 O1p=%.*e", 10, solvpeak); }
 
 XCMD(topshimcmd) 
 
-if (AUERR < 0) {shimfail=-1;}
+/* Only the final TopShim result determines the returned shim status.
+   A failure is reported, but the final spectrum and field adjustment
+   still run so the experiment is left in a known completed state. */
+if (AUERR < 0)
+{
+    shimfail = -1;
+    Proc_err(DEF_ERR_OPT,
+             "Final TopShim operation failed (AUERR=%d); continuing with final spectrum and field adjustment.",
+             AUERR);
+}
 
 /*collect a spectrum and phase*/
 collectspec(digmod, curdat);
 
 /* move field one last time */
-movefield(numsolvpeaks, highorlow, multiplicity, solvpeak, fieldbyHz, curdat);
+if (movefield(numsolvpeaks, highorlow, multiplicity, solvpeak, fieldbyHz, curdat) != 0)
+{
+    Proc_err(DEF_ERR_OPT,
+             "Final field adjustment failed after the preliminary correction; see preceding error for the specific cause.");
+    restoreOriginalState(curdat, name, expno_orig, procno_orig, disk, user,
+                         f1porig, f2porig, pscal_save, solvent, zgsafety);
+    return(-1);
+}
 STOREPAR("F1P", f1pfull)
 STOREPAR("F2P", f2pfull)
 
@@ -478,24 +890,10 @@ collectspec(digmod, curdat);
 PP
 
 /*********************************************/
-/* restore the original plotregion */
-STOREPAR("F2P", f2porig)
-STOREPAR("PSCAL", pscal_save) 
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                
 if (debugflag > 1)  Proc_err(ERROPT_AK_OK, "DEBUG au_1H_fieldfix_shim\nO1 calibration by PP done");
 Show_meta(SM_RAWP | SM_PROCP);
-STOREPAR("SOLVENT", solvent)
-
-#ifndef ZG_OVERWRITE
-{
-/*zgsafety back on */
-if (zgsafety == 1)
-  CPR_exec("env set UXNMR_SAFETY=on", WAIT_TERM);
-}
-#endif
-
-/* Return to original dataset */
-DATASET(name, expno_orig, procno_orig, disk, user);
+restoreOriginalState(curdat, name, expno_orig, procno_orig, disk, user,
+                     f1porig, f2porig, pscal_save, solvent, zgsafety);
 
 return(shimfail);
 }   //QUIT
